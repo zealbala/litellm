@@ -3165,3 +3165,73 @@ def test_anthropic_fallback_attempts_survive_stream_assembly():
 
     assert _refusal_cost([attempt]) == 0
     assert _refusal_cost([attempt, attempt]) > 0
+
+
+def test_get_combined_tool_content_joins_a_tool_name_split_across_deltas():
+    processor = ChunkProcessor.__new__(ChunkProcessor)
+    chunks = [
+        _tool_call_delta_chunk({"index": 0, "id": "call_s", "type": "function", "function": {"name": "get_"}}),
+        _tool_call_delta_chunk({"index": 0, "function": {"name": "weather", "arguments": '{"city": "SF"}'}}),
+    ]
+
+    combined = processor.get_combined_tool_content(chunks)
+
+    assert [(tool_call.function.name, tool_call.function.arguments) for tool_call in combined] == [
+        ("get_weather", '{"city": "SF"}')
+    ]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(["lookup_fruit", "lookup_fruit", "lookup_fruit"], id="repeated in every delta"),
+        pytest.param(["lookup", "lookup_fr", "lookup_fruit"], id="sent grown so far"),
+    ],
+)
+def test_get_combined_tool_content_keeps_a_tool_name_a_provider_resends_whole(names: list[str]):
+    processor = ChunkProcessor.__new__(ChunkProcessor)
+    chunks = [
+        _tool_call_delta_chunk({"index": 0, "id": "call_a", "type": "function", "function": {"name": names[0]}}),
+        *(_tool_call_delta_chunk({"index": 0, "function": {"name": name}}) for name in names[1:]),
+    ]
+
+    combined = processor.get_combined_tool_content(chunks)
+
+    assert [tool_call.function.name for tool_call in combined] == ["lookup_fruit"]
+
+
+def test_stream_chunk_builder_joins_a_tool_name_split_across_model_response_deltas():
+    def chunk(delta: Delta, finish_reason: str | None = None) -> ModelResponseStream:
+        return ModelResponseStream(
+            id="cmpl-1",
+            object="chat.completion.chunk",
+            created=1234567890,
+            model="gpt-4o",
+            choices=[StreamingChoices(index=0, delta=delta, finish_reason=finish_reason)],
+        )
+
+    response = stream_chunk_builder(
+        chunks=[
+            chunk(
+                Delta(
+                    role="assistant",
+                    tool_calls=[
+                        ChatCompletionDeltaToolCall(
+                            index=0, id="call_s", type="function", function=Function(name="get_", arguments='{"city":')
+                        )
+                    ],
+                )
+            ),
+            chunk(
+                Delta(
+                    tool_calls=[
+                        ChatCompletionDeltaToolCall(index=0, function=Function(name="weather", arguments=' "SF"}'))
+                    ]
+                )
+            ),
+            chunk(Delta(), finish_reason="tool_calls"),
+        ]
+    )
+
+    tool_call = response.choices[0].message.tool_calls[0]
+    assert (tool_call.function.name, tool_call.function.arguments) == ("get_weather", '{"city": "SF"}')

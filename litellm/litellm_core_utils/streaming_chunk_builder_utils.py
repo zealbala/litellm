@@ -324,6 +324,17 @@ class _ToolCallAccumulator:
     provider_specific_fields: Mapping[str, object] | None = None
 
 
+def _merged_tool_call_name(current: str | None, fragment: str) -> str:
+    """A tool call's name as streamed so far plus one more delta's name.
+
+    A name split across deltas ("get_", "weather") is joined, as OpenAI's own SDK does; a delta
+    repeating the whole name so far, or carrying it grown, replaces it instead of doubling it.
+    """
+    if current is None or fragment.startswith(current):
+        return fragment
+    return current + fragment
+
+
 class _ToolCallChunk(TypedDict):
     choices: ReadOnly[Sequence[_ToolCallChoice]]
 
@@ -795,11 +806,17 @@ class ChunkProcessor:
                         function = tool_call.get("function", {})
                         if isinstance(function, dict):
                             if fragment_name := function.get("name"):
-                                tool_call_map[index] = replace(tool_call_map[index], name=fragment_name)
+                                tool_call_map[index] = replace(
+                                    tool_call_map[index],
+                                    name=_merged_tool_call_name(tool_call_map[index].name, fragment_name),
+                                )
                         else:
                             # function is an object
-                            if function_name := getattr(function, "name", None):
-                                tool_call_map[index] = replace(tool_call_map[index], name=function_name)
+                            if isinstance(function_name := getattr(function, "name", None), str) and function_name:
+                                tool_call_map[index] = replace(
+                                    tool_call_map[index],
+                                    name=_merged_tool_call_name(tool_call_map[index].name, function_name),
+                                )
 
                         custom = tool_call.get("custom")
                         if isinstance(custom, dict):
@@ -811,8 +828,16 @@ class ChunkProcessor:
                             tool_call_map[index] = replace(tool_call_map[index], id=tool_call.id)
                         if hasattr(tool_call, "type") and tool_call.type:
                             tool_call_map[index] = replace(tool_call_map[index], type=tool_call.type)
-                        if object_function_name := getattr(getattr(tool_call, "function", None), "name", None):
-                            tool_call_map[index] = replace(tool_call_map[index], name=object_function_name)
+                        if (
+                            isinstance(
+                                object_function_name := getattr(getattr(tool_call, "function", None), "name", None), str
+                            )
+                            and object_function_name
+                        ):
+                            tool_call_map[index] = replace(
+                                tool_call_map[index],
+                                name=_merged_tool_call_name(tool_call_map[index].name, object_function_name),
+                            )
 
                         object_custom: ChatCompletionDeltaCustomToolCallPayload | None = getattr(
                             tool_call, "custom", None
