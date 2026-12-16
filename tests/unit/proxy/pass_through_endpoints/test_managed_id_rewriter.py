@@ -2235,3 +2235,29 @@ class TestListPassthroughIdsFromDb:
         where = pc.db.litellm_managedobjecttable.find_many.call_args.kwargs["where"]
         assert where["model_object_id"] == {"startswith": "passthrough:azure:"}
         assert pc.db.litellm_managedobjecttable.find_many.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "prefix"),
+    [("openai", "/openai/v1"), ("azure", "/azure/openai")],
+)
+async def test_response_cancel_preserves_existing_managed_id(provider, prefix):
+    pc = _prisma_client_passthrough_managed()
+    managed_id = new_managed_id(provider, RAW_RESPONSE_ID)
+    row = MagicMock()
+    row.unified_object_id = managed_id
+    row.created_by = "user-1"
+    row.team_id = "team-1"
+    pc.db.litellm_managedobjecttable.find_first.return_value = row
+    result = await rewrite_response_ids(
+        provider=provider,
+        method="POST",
+        route=f"{prefix}/responses/{RAW_RESPONSE_ID}/cancel",
+        body={"id": RAW_RESPONSE_ID, "status": "cancelled"},
+        user_api_key_dict=_user(),
+        prisma_client=pc,
+        managed_files_hook=None,
+    )
+    assert result == {"id": managed_id, "status": "cancelled"}
+    pc.db.litellm_managedobjecttable.upsert.assert_not_awaited()
