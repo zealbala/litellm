@@ -1,20 +1,28 @@
-import asyncio, base64, datetime, litellm
+import asyncio
+import base64
+import datetime
 import json
 from collections.abc import AsyncIterator, Iterable
+from typing import Any, Final
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import litellm
+from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
+from litellm.llms.base_llm.managed_resources.utils import (
+    resolve_passthrough_managed_id_provider,
+)
 from litellm.proxy._types import ProxyException, UserAPIKeyAuth
-from litellm.proxy.pass_through_endpoints.managed_id_codec import(
+from litellm.proxy.pass_through_endpoints.managed_id_codec import (
     decode,
     encode,
     is_managed,
     new_managed_id,
 )
-from litellm.proxy.pass_through_endpoints.managed_id_rewriter import(
-    _canonical_path,
+from litellm.proxy.pass_through_endpoints.managed_id_rewriter import (
     _MAX_RAW_ID_GUARD_LOOKUPS,
+    _canonical_path,
     _passthrough_provider_marker,
     _resolve_one,
     is_passthrough_list_route,
@@ -25,12 +33,7 @@ from litellm.proxy.pass_through_endpoints.managed_id_rewriter import(
     rewrite_response_ids,
     rewrite_streamed_response_ids,
 )
-from litellm.litellm_core_utils.logging_worker import GLOBAL_LOGGING_WORKER
-from litellm.llms.base_llm.managed_resources.utils import(
-    resolve_passthrough_managed_id_provider,
-)
 from tests._vcr_conftest_common import install_live_call_probe, record_vcr_outcome
-from typing import Any, Final
 
 
 def _user() -> UserAPIKeyAuth:
